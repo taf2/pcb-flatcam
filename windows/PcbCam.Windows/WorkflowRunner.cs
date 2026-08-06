@@ -26,18 +26,12 @@ internal sealed class WorkflowRunner
             failures.Add("PCB_CAM_POWERSHELL does not point to a PowerShell executable.");
         if (FindOnPath("ruby.exe") is null)
             failures.Add("Windows Ruby is not available on PATH.");
-        var legacyStarter = Environment.GetEnvironmentVariable("PCB_CAM_LEGACY_NEW_PROJECT");
-        if (legacyStarter is null)
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            legacyStarter = new[]
-            {
-                Path.Combine(home, "Desktop", "project", "scripts", "new-project.rb"),
-                @"C:\Users\taf2\Desktop\project\scripts\new-project.rb",
-            }.FirstOrDefault(File.Exists);
-        }
-        if (legacyStarter is null || !File.Exists(legacyStarter))
-            failures.Add("Legacy PCB project starter is missing. Set PCB_CAM_LEGACY_NEW_PROJECT to its new-project.rb.");
+        var bundledStarter = Path.Combine(root, "tools", "project_starter", "bin", "project-starter");
+        if (!File.Exists(bundledStarter))
+            failures.Add("Bundled PCB project starter is missing from tools\\project_starter.");
+        var configuredStarter = Environment.GetEnvironmentVariable("PCB_CAM_LEGACY_NEW_PROJECT");
+        if (configuredStarter is not null && !File.Exists(configuredStarter))
+            failures.Add("PCB_CAM_LEGACY_NEW_PROJECT does not point to a project-starter script.");
         if (!File.Exists(@"C:\cygwin64\home\taf2\flatcam\camlib.py") && !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "flatcam", "camlib.py")))
             failures.Add("FlatCAM Beta source is missing from its expected checkout location.");
         return failures;

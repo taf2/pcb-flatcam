@@ -25,9 +25,27 @@ Create a ready-to-run Windows folder under `artifacts/PcbCam`:
 Run `PcbCam.exe` from that folder. The app locates the repository by walking up
 from its executable. If the published folder is moved elsewhere, set
 `PCB_CAM_ROOT` to the repository root. The current manufacturing backend still
-requires Windows Ruby, the repository `.venv`, FlatCAM source, the legacy
-project starter, and Windows PowerShell; the app checks the local prerequisites
-before starting and shows actionable errors without opening a terminal.
+requires Windows Ruby, the repository `.venv`, FlatCAM source, and Windows
+PowerShell; the app checks the local prerequisites before starting and shows
+actionable errors without opening a terminal. The project-specific Ruby starter
+and PCB template are bundled in `tools/project_starter`, so they are included
+in a normal checkout.
+
+### First-time setup on another machine
+
+After cloning this repository, create its Python environment and install the
+dependencies:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Install Windows Ruby and ensure `ruby.exe` is on `PATH`. Also place a FlatCAM
+Beta source checkout at `%USERPROFILE%\flatcam` (or
+`C:\cygwin64\home\taf2\flatcam` when using the Cygwin layout). No separate
+`Desktop\project` checkout is required. `PCB_CAM_LEGACY_NEW_PROJECT` remains
+available only as an override for a custom starter.
 
 ### Optional Carvera upload
 
@@ -73,7 +91,7 @@ The command takes exactly two normal arguments:
 1. The project directory to create or refresh.
 2. The EasyEDA Gerber zip download.
 
-For a new directory it delegates to `~/Desktop/project/scripts/new-project.rb`
+For a new directory it runs the bundled `tools/project_starter` PCB template
 with GUI FlatCAM project creation disabled, then writes:
 
 ```text

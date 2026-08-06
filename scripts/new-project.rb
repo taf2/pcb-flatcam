@@ -11,8 +11,12 @@ $stderr.sync = true
 
 ROOT = File.expand_path("..", __dir__)
 PYTHON = ENV["PCB_CAM_PYTHON"] || File.join(ROOT, ".venv", "Scripts", "python.exe")
-LEGACY_NEW_PROJECT = ENV["PCB_CAM_LEGACY_NEW_PROJECT"] || begin
+# The starter and PCB template are versioned with this repository so a fresh
+# checkout does not depend on the old Desktop/project working directory.
+BUNDLED_PROJECT_STARTER = File.join(ROOT, "tools", "project_starter", "bin", "project-starter")
+PROJECT_STARTER = ENV["PCB_CAM_LEGACY_NEW_PROJECT"] || begin
   candidates = [
+    BUNDLED_PROJECT_STARTER,
     File.expand_path("~/Desktop/project/scripts/new-project.rb"),
     "/cygdrive/c/Users/taf2/Desktop/project/scripts/new-project.rb",
     "C:/Users/taf2/Desktop/project/scripts/new-project.rb"
@@ -81,11 +85,13 @@ def refresh_existing_project(project_path, zip_path)
 end
 
 def scaffold_new_project(project_path, zip_path)
-  abort "Legacy project starter not found. Set PCB_CAM_LEGACY_NEW_PROJECT to scripts/new-project.rb." unless LEGACY_NEW_PROJECT
+  unless PROJECT_STARTER && File.file?(PROJECT_STARTER)
+    abort "PCB project starter not found. Expected: #{BUNDLED_PROJECT_STARTER}. Set PCB_CAM_LEGACY_NEW_PROJECT for a custom starter."
+  end
 
   run!(
     RbConfig.ruby,
-    LEGACY_NEW_PROJECT,
+    PROJECT_STARTER,
     "--no-flatcam-project",
     "--mirror-axis",
     BOTTOM_REFLECTED_COORDINATE,
