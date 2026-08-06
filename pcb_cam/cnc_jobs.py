@@ -33,6 +33,9 @@ BOARD_DRILL_CUT_Z = -1.85
 DRILL_DEPTH_PER_PASS = 0.7
 MANAGED_START = "# BEGIN pcb-cam dynamic final jobs"
 MANAGED_END = "# END pcb-cam dynamic final jobs"
+WORKFLOW_START = "# BEGIN pcb-cam generated workflow"
+WORKFLOW_END = "# END pcb-cam generated workflow"
+TOOL_AWARE_COMBINER = "combine-by-tool.rb"
 DEFAULT_DRILL_TOOLS = {
     1: "T6",  # approximately 0.95 mm
     2: "T1",  # 1.1 mm
@@ -414,137 +417,17 @@ LASER_X_OFFSET="${LASER_X_OFFSET:--0.5}"
 LASER_Y_OFFSET="${LASER_Y_OFFSET:-0.3}"
 TOP_PAD_DEPTH_RULE="${TOP_PAD_DEPTH_RULE:-0.1366=0.012}"
 BOTTOM_PAD_DEPTH_RULE="${BOTTOM_PAD_DEPTH_RULE:-0.1366=0.012}"
+BOTTOM_PAD_TOOL="${BOTTOM_PAD_TOOL:-T5}"
 
 mkdir -p cut
 
-# T1: 1.0 mm endmill, large holes and final cutout
+# T1: 1.1 mm drill/cutter, large holes and final cutout
 # T2: 0.1 mm / 60 deg V-bit, isolation
 # T3: 2.0 mm endmill, alignment peg holes
+# T4: 3.0 mm drill, large holes
 # T5: 0.3 mm / 30 deg V-bit or spring bit, solder mask pad clearing
-# T6: 0.5 mm endmill, vias/small holes
-
-"$RB" scripts/post-makera.rb flatcam/step1-top-iso.nc T2
-[[ -f flatcam/step2-top-silk.nc ]] && "$RB" scripts/post-laser-makera.rb flatcam/step2-top-silk.nc 10 "$LASER_X_OFFSET" "$LASER_Y_OFFSET" 150
-[[ -f flatcam/step3-top-pads.nc ]] && "$RB" scripts/post-makera.rb flatcam/step3-top-pads.nc T5 "$TOP_PAD_DEPTH_RULE"
-"$RB" scripts/post-makera.rb flatcam/step4-top-align.nc T3
-
-# Flip the board across the X alignment axis before step 5.
-"$RB" scripts/post-makera.rb flatcam/step5-bot-iso.nc T2
-[[ -f flatcam/step6-bot-silk.nc ]] && "$RB" scripts/post-laser-makera.rb flatcam/step6-bot-silk.nc 10 "$LASER_X_OFFSET" "$LASER_Y_OFFSET" 150
-[[ -f flatcam/step7-bot-pads.nc ]] && "$RB" scripts/post-makera.rb flatcam/step7-bot-pads.nc T5 "$BOTTOM_PAD_DEPTH_RULE"
-
+# T6: approximately 0.95 mm drill, vias/small holes
 '''
-
-
-def write_gen_all_script(
-    project_dir: Path,
-    drill_jobs: list[dict],
-    cutout_diameter: float,
-) -> Path:
-    script_path = project_dir / "scripts" / "gen.all.sh"
-    script_path.parent.mkdir(parents=True, exist_ok=True)
-    existing = script_path.read_text(encoding="utf-8") if script_path.exists() else ""
-    mappings = _existing_drill_mappings(existing)
-
-    if MANAGED_START in existing:
-        prefix = existing.split(MANAGED_START, 1)[0]
-    elif "CUTOUT_FILE=" in existing:
-        prefix = existing.split("CUTOUT_FILE=", 1)[0]
-    else:
-        prefix = existing.rstrip() + "\n\n" if existing.strip() else _default_script_prefix()
-    prefix = prefix.replace(
-        "# T1: 1.0 mm endmill, large holes and final cutout",
-        "# T1: 1.1 mm drill/cutter, large holes and final cutout",
-    )
-    prefix = prefix.replace(
-        "# T1: 1.0 mm endmill, large holes",
-        "# T1: 1.1 mm drill/cutter, large holes and final cutout",
-    )
-    prefix = prefix.replace(
-        "# T6: 0.5 mm endmill, vias/small holes",
-        "# T6: approximately 0.95 mm drill, vias/small holes",
-    )
-    prefix = prefix.replace(
-        "# Flip the board across the Y alignment axis before step 5.",
-        "# Flip the board across the X alignment axis before step 5.",
-    )
-    if "# T4: 3.0 mm drill, large holes" not in prefix:
-        prefix = prefix.replace(
-            "# T3: 2.0 mm endmill, alignment peg holes\n",
-            "# T3: 2.0 mm endmill, alignment peg holes\n# T4: 3.0 mm drill, large holes\n",
-        )
-
-    matching_cutout_drill = next(
-        (
-            drill
-            for drill in drill_jobs
-            if abs(drill["diameter"] - cutout_diameter) < 0.0005
-        ),
-        None,
-    )
-    cutout_tool_default = (
-        f"$DRILL{matching_cutout_drill['index']}_TOOL"
-        if matching_cutout_drill is not None
-        else "UNMAPPED"
-    )
-
-    lines = [
-        MANAGED_START,
-        "# Review these Carvera tool-slot mappings before running the final combine.",
-        "# Defaults: Drill1=T6 (~0.95 mm), Drill2=T1 (1.1 mm), Drill3=T4 (3.0 mm).",
-        "# Additional drill groups remain UNMAPPED until a tool slot is assigned.",
-    ]
-    for drill in drill_jobs:
-        index = drill["index"]
-        existing_mapping = mappings.get(index)
-        mapping = (
-            DEFAULT_DRILL_TOOLS.get(index, "UNMAPPED")
-            if existing_mapping in (None, "UNMAPPED")
-            else existing_mapping
-        )
-        lines.append(
-            f'DRILL{index}_TOOL="${{DRILL{index}_TOOL:-{mapping}}}"  # {drill["diameter"]:.3f} mm'
-        )
-
-    lines.extend(("", "DRILL_JOBS=("))
-    for drill in drill_jobs:
-        lines.append(
-            f'  "flatcam/{drill["filename"]}:${{DRILL{drill["index"]}_TOOL}}"'
-        )
-    lines.extend(
-        (
-            ")",
-            "",
-            'for spec in "${DRILL_JOBS[@]}"; do',
-            '  if [[ "$spec" == *:UNMAPPED ]]; then',
-            '    echo "ERROR: Set every DRILLn_TOOL mapping in scripts/gen.all.sh before combining." >&2',
-            "    exit 1",
-            "  fi",
-            "done",
-            "",
-            'FINAL_JOBS=("${DRILL_JOBS[@]}")',
-            f'CUTOUT_FILE="flatcam/step{FINAL_STEP + len(drill_jobs)}-cutout.nc"',
-            'if [[ ! -f "$CUTOUT_FILE" && -f flatcam/cutout.nc ]]; then',
-            '  CUTOUT_FILE="flatcam/cutout.nc"',
-            "fi",
-            'if [[ -f "$CUTOUT_FILE" ]]; then',
-            f'  CUTOUT_TOOL="${{CUTOUT_TOOL:-{cutout_tool_default}}}"  # {cutout_diameter:.3f} mm',
-            '  if [[ "$CUTOUT_TOOL" == "UNMAPPED" ]]; then',
-            '    echo "ERROR: Set CUTOUT_TOOL for the cutout cutter before combining." >&2',
-            "    exit 1",
-            "  fi",
-            '  FINAL_JOBS+=("${CUTOUT_FILE}:${CUTOUT_TOOL}")',
-            "fi",
-            "",
-            'if (( ${#FINAL_JOBS[@]} )); then',
-            f'  "$RB" scripts/combine.rb cut/step{FINAL_STEP}-final.nc "${{FINAL_JOBS[@]}}"',
-            "fi",
-            MANAGED_END,
-            "",
-        )
-    )
-    script_path.write_text(prefix + "\n".join(lines), encoding="utf-8", newline="\n")
-    return script_path
 
 
 def _default_powershell_prefix() -> str:
@@ -565,32 +448,365 @@ New-Item -ItemType Directory -Force -Path "cut" | Out-Null
 # T4: 3.0 mm drill, large holes
 # T5: 0.3 mm / 30 deg V-bit or spring bit, solder mask pad clearing
 # T6: approximately 0.95 mm drill, vias/small holes
-
-& $Ruby scripts/post-makera.rb flatcam/step1-top-iso.nc T2
-if (Test-Path flatcam/step2-top-pads.nc) {
-  & $Ruby scripts/post-laser-makera.rb flatcam/step2-top-pads.nc 70 $LaserXOffset $LaserYOffset 900
-}
-if (Test-Path flatcam/step2-top-silk.nc) {
-  & $Ruby scripts/post-laser-makera.rb flatcam/step2-top-silk.nc 10 $LaserXOffset $LaserYOffset 150
-}
-if (Test-Path flatcam/step3-top-pads.nc) {
-  & $Ruby scripts/post-makera.rb flatcam/step3-top-pads.nc T5 $TopPadDepthRule
-}
-& $Ruby scripts/post-makera.rb flatcam/step4-top-align.nc T3
-
-# Flip the board across the X alignment axis before step 5.
-& $Ruby scripts/post-makera.rb flatcam/step5-bot-iso.nc T2
-if (Test-Path flatcam/step6-bot-pads.nc) {
-  & $Ruby scripts/post-laser-makera.rb flatcam/step6-bot-pads.nc 70 $LaserXOffset $LaserYOffset 900
-}
-if (Test-Path flatcam/step6-bot-silk.nc) {
-  & $Ruby scripts/post-laser-makera.rb flatcam/step6-bot-silk.nc 10 $LaserXOffset $LaserYOffset 150
-}
-if (Test-Path flatcam/step7-bot-pads.nc) {
-  & $Ruby scripts/post-makera.rb flatcam/step7-bot-pads.nc T5 $BottomPadDepthRule
-}
-
 '''
+
+
+def _prefix_before_generated_workflow(
+    existing: str,
+    default_prefix: str,
+    first_action_pattern: str,
+) -> str:
+    """Preserve generated-script settings while replacing its operation list."""
+    if not existing.strip():
+        return default_prefix.rstrip() + "\n\n"
+
+    if WORKFLOW_START in existing:
+        prefix = existing.split(WORKFLOW_START, 1)[0]
+    else:
+        legacy = existing.split(MANAGED_START, 1)[0]
+        first_action = re.search(first_action_pattern, legacy)
+        prefix = legacy[:first_action.start()] if first_action else legacy
+    return prefix.rstrip() + "\n\n"
+
+
+def _tool_aware_combiner_source() -> str:
+    """Return the generated combiner that suppresses contiguous duplicate M6 calls."""
+    return '''#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "pathname"
+require "shellwords"
+require "tmpdir"
+
+args = ARGV.to_a
+output_file = args.shift
+
+if output_file.nil? || args.empty?
+  warn "Usage: ruby scripts/combine-by-tool.rb cut/final.nc flatcam/job.nc:Tn[:depth-rules] ..."
+  exit 1
+end
+
+jobs = args.map do |spec|
+  input, tool, depth_rules = spec.split(":", 3)
+  unless input && tool && !input.empty? && !tool.empty?
+    raise "Invalid job #{spec.inspect}; expected file.nc:Tn[:depth-rules]"
+  end
+  [input, tool, depth_rules.nil? || depth_rules.empty? ? "x=y" : depth_rules]
+end
+
+Dir.mktmpdir do |dir|
+  previous_tool = nil
+
+  File.open(output_file, "wb") do |output|
+    jobs.each_with_index do |(input, tool, depth_rules), index|
+      same_tool = tool == previous_tool
+      temp_file = Pathname.new(dir).join("job_#{index}.nc").to_s
+      command = [
+        "ruby", "scripts/post-makera.rb", input, tool, depth_rules,
+        "1", index.zero? ? "0" : "1", temp_file
+      ]
+      puts command.shelljoin
+      system(*command) || raise("post-makera failed for #{input}:#{tool}")
+
+      contents = File.binread(temp_file)
+      if same_tool
+        unless contents.sub!(/\\A#{Regexp.escape(tool)} M6\\r?\\n/, "")
+          raise "Expected a leading #{tool} M6 while joining #{input}"
+        end
+      end
+
+      output << "\\n(start: #{input}:#{tool})\\n"
+      output << contents
+      output << "G00 Z2.0000 F3000\\n"
+      output << "(end: #{input}:#{tool})\\n"
+      previous_tool = tool
+    end
+    output << "G0 Z15 F3000\\nM5\\nG28\\nM30\\n"
+  end
+end
+
+puts "Wrote #{output_file}"
+'''
+
+
+def _write_tool_aware_combiner(project_dir: Path) -> Path:
+    script_path = project_dir / "scripts" / TOOL_AWARE_COMBINER
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_path.write_text(_tool_aware_combiner_source(), encoding="utf-8", newline="\n")
+    return script_path
+
+
+def _matching_cutout_drill(drill_jobs: list[dict], cutout_diameter: float) -> dict | None:
+    return next(
+        (
+            drill
+            for drill in drill_jobs
+            if abs(drill["diameter"] - cutout_diameter) < 0.0005
+        ),
+        None,
+    )
+
+
+def _shell_workflow_lines(
+    drill_jobs: list[dict],
+    cutout_diameter: float,
+    mappings: dict[int, str],
+) -> list[str]:
+    matching_cutout_drill = _matching_cutout_drill(drill_jobs, cutout_diameter)
+    cutout_tool_default = (
+        f"$DRILL{matching_cutout_drill['index']}_TOOL"
+        if matching_cutout_drill is not None
+        else "UNMAPPED"
+    )
+
+    lines = [
+        WORKFLOW_START,
+        'rm -f cut/step3-top-pads.nc cut/step4-top-align.nc cut/step7-bot-pads.nc',
+        '"$RB" scripts/post-makera.rb flatcam/step1-top-iso.nc T2',
+        '[[ -f flatcam/step2-top-silk.nc ]] && "$RB" scripts/post-laser-makera.rb flatcam/step2-top-silk.nc 10 "$LASER_X_OFFSET" "$LASER_Y_OFFSET" 150',
+        '',
+        'TOP_FINISH_JOBS=()',
+        'if [[ -f flatcam/step3-top-pads.nc ]]; then',
+        '  TOP_FINISH_JOBS+=("flatcam/step3-top-pads.nc:T5:${TOP_PAD_DEPTH_RULE}")',
+        'fi',
+        'TOP_FINISH_JOBS+=("flatcam/step4-top-align.nc:T3")',
+        '"$RB" scripts/' + TOOL_AWARE_COMBINER + ' cut/step3-4.nc "${TOP_FINISH_JOBS[@]}"',
+        '',
+        '# Flip the board across the X alignment axis before step 5.',
+        '"$RB" scripts/post-makera.rb flatcam/step5-bot-iso.nc T2',
+        '[[ -f flatcam/step6-bot-silk.nc ]] && "$RB" scripts/post-laser-makera.rb flatcam/step6-bot-silk.nc 10 "$LASER_X_OFFSET" "$LASER_Y_OFFSET" 150',
+        '',
+        MANAGED_START,
+        '# Review these Carvera tool-slot mappings before running the final combine.',
+        '# Step 7 runs first; the cutout remains the final operation.',
+        '# Defaults: Drill1=T6 (~0.95 mm), Drill2=T1 (1.1 mm), Drill3=T4 (3.0 mm).',
+        '# Additional drill groups remain UNMAPPED until a tool slot is assigned.',
+    ]
+    for drill in drill_jobs:
+        index = drill["index"]
+        existing_mapping = mappings.get(index)
+        mapping = (
+            DEFAULT_DRILL_TOOLS.get(index, "UNMAPPED")
+            if existing_mapping in (None, "UNMAPPED")
+            else existing_mapping
+        )
+        lines.append(
+            f'DRILL{index}_TOOL="${{DRILL{index}_TOOL:-{mapping}}}"  # {drill["diameter"]:.3f} mm'
+        )
+
+    lines.extend(("", "DRILL_JOBS=("))
+    for drill in drill_jobs:
+        lines.append(f'  "flatcam/{drill["filename"]}:${{DRILL{drill["index"]}_TOOL}}"')
+    lines.extend(
+        (
+            ")",
+            "",
+            'for spec in "${DRILL_JOBS[@]}"; do',
+            '  if [[ "$spec" == *:UNMAPPED ]]; then',
+            '    echo "ERROR: Set every DRILLn_TOOL mapping in scripts/gen.all.sh before combining." >&2',
+            "    exit 1",
+            "  fi",
+            "done",
+            "",
+            'FINAL_JOBS=()',
+            'HAS_BOTTOM_PADS=0',
+            'if [[ -f flatcam/step7-bot-pads.nc ]]; then',
+            '  FINAL_JOBS+=("flatcam/step7-bot-pads.nc:${BOTTOM_PAD_TOOL}:${BOTTOM_PAD_DEPTH_RULE}")',
+            '  HAS_BOTTOM_PADS=1',
+            'fi',
+            "",
+            f'CUTOUT_FILE="flatcam/step{FINAL_STEP + len(drill_jobs)}-cutout.nc"',
+            'if [[ ! -f "$CUTOUT_FILE" && -f flatcam/cutout.nc ]]; then',
+            '  CUTOUT_FILE="flatcam/cutout.nc"',
+            "fi",
+            'CUTOUT_TOOL=""',
+            'if [[ -f "$CUTOUT_FILE" ]]; then',
+            f'  CUTOUT_TOOL="${{CUTOUT_TOOL:-{cutout_tool_default}}}"  # {cutout_diameter:.3f} mm',
+            '  if [[ "$CUTOUT_TOOL" == "UNMAPPED" ]]; then',
+            '    echo "ERROR: Set CUTOUT_TOOL for the cutout cutter before combining." >&2',
+            "    exit 1",
+            "  fi",
+            "fi",
+            "",
+            'FIRST_TOOL_DRILLS=()',
+            'MIDDLE_DRILL_JOBS=()',
+            'LAST_TOOL_DRILLS=()',
+            'for spec in "${DRILL_JOBS[@]}"; do',
+            '  SPEC_TOOL="${spec#*:}"',
+            '  SPEC_TOOL="${SPEC_TOOL%%:*}"',
+            '  if (( HAS_BOTTOM_PADS )) && [[ "$SPEC_TOOL" == "$BOTTOM_PAD_TOOL" && "$CUTOUT_TOOL" != "$BOTTOM_PAD_TOOL" ]]; then',
+            '    FIRST_TOOL_DRILLS+=("$spec")',
+            '  elif [[ -n "$CUTOUT_TOOL" && "$SPEC_TOOL" == "$CUTOUT_TOOL" ]]; then',
+            '    LAST_TOOL_DRILLS+=("$spec")',
+            '  else',
+            '    MIDDLE_DRILL_JOBS+=("$spec")',
+            '  fi',
+            "done",
+            'FINAL_JOBS+=("${FIRST_TOOL_DRILLS[@]}")',
+            'while IFS= read -r spec; do',
+            '  [[ -n "$spec" ]] && FINAL_JOBS+=("$spec")',
+            'done < <(printf "%s\\n" "${MIDDLE_DRILL_JOBS[@]}" | LC_ALL=C sort -t: -k2,2)',
+            'FINAL_JOBS+=("${LAST_TOOL_DRILLS[@]}")',
+            'if [[ -n "$CUTOUT_TOOL" ]]; then',
+            '  FINAL_JOBS+=("${CUTOUT_FILE}:${CUTOUT_TOOL}")',
+            "fi",
+            "",
+            'if (( ${#FINAL_JOBS[@]} )); then',
+            f'  "$RB" scripts/{TOOL_AWARE_COMBINER} cut/step{FINAL_STEP}-final.nc "${{FINAL_JOBS[@]}}"',
+            "fi",
+            MANAGED_END,
+            WORKFLOW_END,
+            "",
+        )
+    )
+    return lines
+
+
+def write_gen_all_script(
+    project_dir: Path,
+    drill_jobs: list[dict],
+    cutout_diameter: float,
+) -> Path:
+    script_path = project_dir / "scripts" / "gen.all.sh"
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    existing = script_path.read_text(encoding="utf-8") if script_path.exists() else ""
+    mappings = _existing_drill_mappings(existing)
+    prefix = _prefix_before_generated_workflow(
+        existing,
+        _default_script_prefix(),
+        r'(?m)^(?:"\$RB"|\[\[ -f).*flatcam/step[1-7]',
+    )
+    prefix = prefix.replace(
+        "# T1: 1.0 mm endmill, large holes and final cutout",
+        "# T1: 1.1 mm drill/cutter, large holes and final cutout",
+    ).replace(
+        "# T1: 1.0 mm endmill, large holes",
+        "# T1: 1.1 mm drill/cutter, large holes and final cutout",
+    ).replace(
+        "# T6: 0.5 mm endmill, vias/small holes",
+        "# T6: approximately 0.95 mm drill, vias/small holes",
+    )
+    if "# T4: 3.0 mm drill, large holes" not in prefix:
+        prefix = prefix.replace(
+            "# T3: 2.0 mm endmill, alignment peg holes\n",
+            "# T3: 2.0 mm endmill, alignment peg holes\n# T4: 3.0 mm drill, large holes\n",
+        )
+
+    _write_tool_aware_combiner(project_dir)
+    script_path.write_text(
+        prefix + "\n".join(_shell_workflow_lines(drill_jobs, cutout_diameter, mappings)),
+        encoding="utf-8",
+        newline="\n",
+    )
+    return script_path
+
+
+def _powershell_workflow_lines(
+    drill_jobs: list[dict],
+    cutout_diameter: float,
+    mappings: dict[int, str],
+) -> list[str]:
+    matching_cutout_drill = _matching_cutout_drill(drill_jobs, cutout_diameter)
+    cutout_tool_default = (
+        f"$Drill{matching_cutout_drill['index']}Tool"
+        if matching_cutout_drill is not None
+        else '"UNMAPPED"'
+    )
+
+    lines = [
+        WORKFLOW_START,
+        'Remove-Item -Force -ErrorAction SilentlyContinue cut/step3-top-pads.nc, cut/step4-top-align.nc, cut/step7-bot-pads.nc',
+        'Invoke-Ruby scripts/post-makera.rb flatcam/step1-top-iso.nc T2',
+        'if (Test-Path flatcam/step2-top-silk.nc) {',
+        '  Invoke-Ruby scripts/post-laser-makera.rb flatcam/step2-top-silk.nc 10 $LaserXOffset $LaserYOffset 150',
+        '}',
+        '',
+        '$topFinishJobs = @()',
+        'if (Test-Path flatcam/step3-top-pads.nc) {',
+        '  $topFinishJobs += "flatcam/step3-top-pads.nc:T5:$TopPadDepthRule"',
+        '}',
+        '$topFinishJobs += "flatcam/step4-top-align.nc:T3"',
+        f'Invoke-Ruby scripts/{TOOL_AWARE_COMBINER} cut/step3-4.nc @topFinishJobs',
+        '',
+        '# Flip the board across the X alignment axis before step 5.',
+        'Invoke-Ruby scripts/post-makera.rb flatcam/step5-bot-iso.nc T2',
+        'if (Test-Path flatcam/step6-bot-silk.nc) {',
+        '  Invoke-Ruby scripts/post-laser-makera.rb flatcam/step6-bot-silk.nc 10 $LaserXOffset $LaserYOffset 150',
+        '}',
+        '',
+        MANAGED_START,
+        '# Review these Carvera tool-slot mappings before running the final combine.',
+        '# Step 7 runs first; the cutout remains the final operation.',
+        '# Environment overrides such as DRILL1_TOOL, BOTTOM_PAD_TOOL, and CUTOUT_TOOL are supported.',
+    ]
+    for drill in drill_jobs:
+        index = drill["index"]
+        mapping = mappings.get(index, DEFAULT_DRILL_TOOLS.get(index, "UNMAPPED"))
+        lines.append(
+            f'$Drill{index}Tool = if ($env:DRILL{index}_TOOL) {{ $env:DRILL{index}_TOOL }} else {{ "{mapping}" }}  # {drill["diameter"]:.3f} mm'
+        )
+
+    lines.extend(("", '$bottomPadTool = if ($env:BOTTOM_PAD_TOOL) { $env:BOTTOM_PAD_TOOL } else { "T5" }', '$drillJobs = @('))
+    for drill in drill_jobs:
+        lines.append(f'  "flatcam/{drill["filename"]}:${{Drill{drill["index"]}Tool}}"')
+    lines.extend(
+        (
+            ")",
+            "",
+            "foreach ($spec in $drillJobs) {",
+            '  if ($spec.EndsWith(":UNMAPPED", [System.StringComparison]::OrdinalIgnoreCase)) {',
+            '    throw "Set every DRILLn_TOOL mapping in scripts/gen.all.ps1 before combining."',
+            "  }",
+            "}",
+            "",
+            '$finalJobs = @()',
+            '$hasBottomPads = $false',
+            'if (Test-Path flatcam/step7-bot-pads.nc) {',
+            '  $finalJobs += "flatcam/step7-bot-pads.nc:${bottomPadTool}:$BottomPadDepthRule"',
+            '  $hasBottomPads = $true',
+            "}",
+            "",
+            f'$cutoutFile = "flatcam/step{FINAL_STEP + len(drill_jobs)}-cutout.nc"',
+            'if (-not (Test-Path $cutoutFile) -and (Test-Path "flatcam/cutout.nc")) {',
+            '  $cutoutFile = "flatcam/cutout.nc"',
+            "}",
+            '$cutoutTool = ""',
+            "if (Test-Path $cutoutFile) {",
+            f'  $cutoutTool = if ($env:CUTOUT_TOOL) {{ $env:CUTOUT_TOOL }} else {{ {cutout_tool_default} }}  # {cutout_diameter:.3f} mm',
+            '  if ($cutoutTool -eq "UNMAPPED") {',
+            '    throw "Set CUTOUT_TOOL for the cutout cutter before combining."',
+            "  }",
+            "}",
+            "",
+            '$firstToolDrills = @()',
+            '$middleDrillJobs = @()',
+            '$lastToolDrills = @()',
+            'foreach ($spec in $drillJobs) {',
+            '  $specTool = ($spec -split ":", 3)[1]',
+            '  if ($hasBottomPads -and $specTool -eq $bottomPadTool -and $cutoutTool -ne $bottomPadTool) {',
+            '    $firstToolDrills += $spec',
+            '  } elseif ($cutoutTool -and $specTool -eq $cutoutTool) {',
+            '    $lastToolDrills += $spec',
+            '  } else {',
+            '    $middleDrillJobs += $spec',
+            '  }',
+            "}",
+            '$finalJobs += $firstToolDrills',
+            '$finalJobs += @($middleDrillJobs | Sort-Object { ($_ -split ":", 3)[1] })',
+            '$finalJobs += $lastToolDrills',
+            'if ($cutoutTool) {',
+            '  $finalJobs += "${cutoutFile}:${cutoutTool}"',
+            "}",
+            "",
+            "if ($finalJobs.Count -gt 0) {",
+            f'  Invoke-Ruby scripts/{TOOL_AWARE_COMBINER} cut/step{FINAL_STEP}-final.nc @finalJobs',
+            "}",
+            MANAGED_END,
+            WORKFLOW_END,
+            "",
+        )
+    )
+    return lines
 
 
 def write_gen_all_powershell_script(
@@ -602,19 +818,15 @@ def write_gen_all_powershell_script(
     """Write the native Windows equivalent of the generated Bash finalizer."""
     script_path = project_dir / "scripts" / "gen.all.ps1"
     existing = script_path.read_text(encoding="utf-8-sig") if script_path.exists() else ""
-    if MANAGED_START in existing:
-        prefix = existing.split(MANAGED_START, 1)[0]
-    elif re.search(r"(?m)^# Final combined operation\.", existing):
-        prefix = re.split(r"(?m)^# Final combined operation\.", existing, maxsplit=1)[0]
-    else:
-        prefix = existing.rstrip() + "\n\n" if existing.strip() else _default_powershell_prefix()
-
+    prefix = _prefix_before_generated_workflow(
+        existing,
+        _default_powershell_prefix(),
+        r'(?m)^(?:& \$Ruby|Invoke-Ruby|if \(Test-Path).*flatcam/step[1-7]',
+    )
     prefix = prefix.replace(
         "# Flip the board across the Y alignment axis before step 5.",
         "# Flip the board across the X alignment axis before step 5.",
-    )
-
-    prefix = prefix.replace(
+    ).replace(
         "# T1: 1.0 mm endmill, large holes and final cutout",
         "# T1: 1.1 mm drill/cutter, large holes and final cutout",
     ).replace(
@@ -650,62 +862,12 @@ function Invoke-Ruby {
 }'''
         prefix = prefix.replace('$ErrorActionPreference = "Stop"', helper, 1)
 
-    matching_cutout_drill = next(
-        (drill for drill in drill_jobs if abs(drill["diameter"] - cutout_diameter) < 0.0005),
-        None,
+    _write_tool_aware_combiner(project_dir)
+    script_path.write_text(
+        prefix + "\n".join(_powershell_workflow_lines(drill_jobs, cutout_diameter, mappings)),
+        encoding="utf-8",
+        newline="\n",
     )
-    cutout_tool_default = (
-        f"$Drill{matching_cutout_drill['index']}Tool"
-        if matching_cutout_drill is not None
-        else '"UNMAPPED"'
-    )
-
-    lines = [
-        MANAGED_START,
-        "# Review these Carvera tool-slot mappings before running the final combine.",
-        "# Environment overrides such as DRILL1_TOOL and CUTOUT_TOOL are supported.",
-    ]
-    for drill in drill_jobs:
-        index = drill["index"]
-        mapping = mappings.get(index, DEFAULT_DRILL_TOOLS.get(index, "UNMAPPED"))
-        lines.append(
-            f'$Drill{index}Tool = if ($env:DRILL{index}_TOOL) {{ $env:DRILL{index}_TOOL }} else {{ "{mapping}" }}  # {drill["diameter"]:.3f} mm'
-        )
-
-    lines.extend(("", "$drillJobs = @("))
-    for drill in drill_jobs:
-        lines.append(f'  "flatcam/{drill["filename"]}:${{Drill{drill["index"]}Tool}}"')
-    lines.extend(
-        (
-            ")",
-            "",
-            "foreach ($spec in $drillJobs) {",
-            '  if ($spec.EndsWith(":UNMAPPED", [System.StringComparison]::OrdinalIgnoreCase)) {',
-            '    throw "Set every DRILLn_TOOL mapping in scripts/gen.all.ps1 before combining."',
-            "  }",
-            "}",
-            "",
-            "$finalJobs = @($drillJobs)",
-            f'$cutoutFile = "flatcam/step{FINAL_STEP + len(drill_jobs)}-cutout.nc"',
-            'if (-not (Test-Path $cutoutFile) -and (Test-Path "flatcam/cutout.nc")) {',
-            '  $cutoutFile = "flatcam/cutout.nc"',
-            "}",
-            "if (Test-Path $cutoutFile) {",
-            f'  $cutoutTool = if ($env:CUTOUT_TOOL) {{ $env:CUTOUT_TOOL }} else {{ {cutout_tool_default} }}  # {cutout_diameter:.3f} mm',
-            '  if ($cutoutTool -eq "UNMAPPED") {',
-            '    throw "Set CUTOUT_TOOL for the cutout cutter before combining."',
-            "  }",
-            '  $finalJobs += "${cutoutFile}:${cutoutTool}"',
-            "}",
-            "",
-            "if ($finalJobs.Count -gt 0) {",
-            f'  Invoke-Ruby scripts/combine.rb cut/step{FINAL_STEP}-final.nc @finalJobs',
-            "}",
-            MANAGED_END,
-            "",
-        )
-    )
-    script_path.write_text(prefix + "\n".join(lines), encoding="utf-8", newline="\n")
     return script_path
 
 

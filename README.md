@@ -137,14 +137,18 @@ layers. Dynamic `DrillN.DRL` jobs begin at step 8.
 The generated `scripts/gen.all.ps1` keeps the existing post-processing pattern
 and is what the high-level workflow runs on Windows. A matching `gen.all.sh` is
 still written for command-line compatibility, but Cygwin is no longer required.
-Its final managed block has one explicit `DRILLn_TOOL` Carvera mapping per
-dynamic drill group and combines all groups with tool changes. The first three
-groups default to `Drill1=T6` (approximately 0.95 mm), `Drill2=T1` (1.1 mm),
-and `Drill3=T4` (3.0 mm). The high-level Ruby command runs `gen.all.ps1`
-automatically after generating the FlatCAM project, so it produces the
-machine-ready files in `cut` as part of the same workflow. Saved mappings and
-environment overrides are preserved. A fourth or later group defaults to
-`UNMAPPED`, and the build stops until its physical Carvera slot is assigned.
+Steps 3 and 4 are combined into `cut/step3-4.nc`. The final `cut/step8-final.nc`
+always starts with step 7's bottom-pad clearing and ends with the board cutout.
+Between those fixed endpoints, dynamic drill groups are ordered by their
+Carvera tool slot; consecutive jobs using a shared tool use one tool change.
+The final managed block has one explicit `DRILLn_TOOL` mapping per dynamic drill
+group. The first three groups default to `Drill1=T6` (approximately 0.95 mm),
+`Drill2=T1` (1.1 mm), and `Drill3=T4` (3.0 mm). The high-level Ruby command
+runs `gen.all.ps1` automatically after generating the FlatCAM project, so it
+produces the machine-ready files in `cut` as part of the same workflow. Saved
+mappings and environment overrides are preserved. A fourth or later group
+defaults to `UNMAPPED`, and the build stops until its physical Carvera slot is
+assigned.
 
 CNC depth conventions follow the completed `light-proj2` workflow: isolation
 uses -0.100 mm, silkscreen/laser source jobs use -0.050 mm, solder-mask
@@ -154,9 +158,9 @@ use -1.850 mm with 0.700 mm pecks.
 The final geometry is `Gerber_BoardOutlineLayer.GKO_cutout`, made with a 1.1 mm
 C1 cutter at -1.8 mm, 0.6 mm depth per pass, 0.1 mm margin, and 2 mm Thin gaps
 at the top and bottom. The thin support regions stop at -1.0 mm. Its dynamic
-step follows all `DrillN` jobs and is included in `cut/step8-final.nc` using
-`CUTOUT_TOOL`. When a 1.1 mm dynamic drill group exists, the cutout automatically
-reuses that group's Carvera mapping (currently `DRILL2_TOOL`).
+step is always last in `cut/step8-final.nc` and uses `CUTOUT_TOOL`. When a
+1.1 mm dynamic drill group exists, the cutout automatically reuses that group's
+Carvera mapping (currently `DRILL2_TOOL`).
 
 To keep FlatCAM startup and inspection fast, generated projects open with only
 the board outline, copper-stock outline, alignment drills, and cyan flip-axis
