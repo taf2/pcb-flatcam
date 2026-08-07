@@ -18,9 +18,12 @@ REQUIRED_FILES = [
   "Gerber_BottomSolderMaskLayer.GBS",
   "Gerber_TopSilkscreenLayer.GTO",
   "Gerber_BoardOutlineLayer.GKO",
-  "Drill_PTH_Through.DRL",
-  "Drill_PTH_Through_Via.DRL"
+  "Drill_PTH_Through.DRL"
 ].freeze
+
+# Newer EasyEDA exports omit a separate via drill file and merge vias into
+# Drill_PTH_Through.DRL, so this one stays optional throughout.
+OPTIONAL_VIA_DRILL_FILE = "Drill_PTH_Through_Via.DRL"
 
 def usage
   warn <<~USAGE
@@ -227,7 +230,9 @@ def regenerate_ready(stock_width, stock_height, mirror_axis)
   FileUtils.rm_f(Dir.glob(File.join(READY_DIR, "*")))
 
   run!(ruby, "scripts/prepare-drill.rb", "gerber/Drill_PTH_Through.DRL", "gerber/prepared/Drill_PTH_Through.DRL", x_offset_arg, y_offset_arg)
-  run!(ruby, "scripts/prepare-drill.rb", "gerber/Drill_PTH_Through_Via.DRL", "gerber/prepared/Drill_PTH_Through_Via.DRL", x_offset_arg, y_offset_arg)
+  if File.exist?(File.join(GERBER_DIR, OPTIONAL_VIA_DRILL_FILE))
+    run!(ruby, "scripts/prepare-drill.rb", "gerber/#{OPTIONAL_VIA_DRILL_FILE}", "gerber/prepared/#{OPTIONAL_VIA_DRILL_FILE}", x_offset_arg, y_offset_arg)
+  end
 
   [
     "Gerber_BoardOutlineLayer.GKO",
@@ -258,7 +263,9 @@ def regenerate_ready(stock_width, stock_height, mirror_axis)
   end
   run!(ruby, "scripts/mirror-gerber.rb", "gerber/prepared/Gerber_BoardOutlineLayer.GKO", "gerber/prepared/Gerber_BottomSolderMaskLayer.GBS", "gerber/ready/Gerber_BottomSolderMaskLayer.GBS", mirror_axis)
   run!(ruby, "scripts/mirror-drill.rb", "gerber/prepared/Gerber_BoardOutlineLayer.GKO", "gerber/prepared/Drill_PTH_Through.DRL", "gerber/ready/Drill_PTH_Through.DRL", mirror_axis)
-  run!(ruby, "scripts/mirror-drill.rb", "gerber/prepared/Gerber_BoardOutlineLayer.GKO", "gerber/prepared/Drill_PTH_Through_Via.DRL", "gerber/ready/Drill_PTH_Through_Via.DRL", mirror_axis)
+  if File.exist?(File.join(PREPARED_DIR, OPTIONAL_VIA_DRILL_FILE))
+    run!(ruby, "scripts/mirror-drill.rb", "gerber/prepared/Gerber_BoardOutlineLayer.GKO", "gerber/prepared/#{OPTIONAL_VIA_DRILL_FILE}", "gerber/ready/#{OPTIONAL_VIA_DRILL_FILE}", mirror_axis)
+  end
   stock_path = write_stock_outline(stock_width, stock_height)
   flatcam_script_path, flatcam_project_path, flatcam_launcher_path = generate_flatcam_bootstrap(stock_path)
 

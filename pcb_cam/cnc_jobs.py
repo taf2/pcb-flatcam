@@ -610,6 +610,7 @@ def _shell_workflow_lines(
             "",
             'FINAL_JOBS=()',
             'HAS_BOTTOM_PADS=0',
+            'BOTTOM_PAD_TOOL="${BOTTOM_PAD_TOOL:-T5}"',
             'if [[ -f flatcam/step7-bot-pads.nc ]]; then',
             '  FINAL_JOBS+=("flatcam/step7-bot-pads.nc:${BOTTOM_PAD_TOOL}:${BOTTOM_PAD_DEPTH_RULE}")',
             '  HAS_BOTTOM_PADS=1',

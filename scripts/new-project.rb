@@ -10,7 +10,11 @@ $stdout.sync = true
 $stderr.sync = true
 
 ROOT = File.expand_path("..", __dir__)
-PYTHON = ENV["PCB_CAM_PYTHON"] || File.join(ROOT, ".venv", "Scripts", "python.exe")
+VENV_PYTHON_CANDIDATES = [
+  File.join(ROOT, ".venv", "bin", "python"),
+  File.join(ROOT, ".venv", "Scripts", "python.exe")
+].freeze
+PYTHON = ENV["PCB_CAM_PYTHON"] || VENV_PYTHON_CANDIDATES.find { |path| File.exist?(path) } || VENV_PYTHON_CANDIDATES.first
 # The starter and PCB template are versioned with this repository so a fresh
 # checkout does not depend on the old Desktop/project working directory.
 BUNDLED_PROJECT_STARTER = File.join(ROOT, "tools", "project_starter", "bin", "project-starter")
@@ -30,6 +34,7 @@ POWERSHELL = ENV["PCB_CAM_POWERSHELL"] || begin
   ]
   candidates.find { |path| File.file?(path) } || "powershell.exe"
 end
+BASH = ENV["PCB_CAM_BASH"] || "bash"
 # The legacy prep scripts name the coordinate being reflected, not the
 # physical mirror line. Reflecting Y coordinates is a physical X-axis flip.
 BOTTOM_REFLECTED_COORDINATE = "y"
@@ -48,8 +53,31 @@ def require_python!
   return if File.exist?(PYTHON)
 
   warn "Python runtime not found: #{PYTHON}"
-  warn "Create it with: python -m venv .venv && .venv/Scripts/python.exe -m pip install -r requirements.txt"
+  warn "Create it with: python -m venv .venv && #{VENV_PYTHON_CANDIDATES.first} -m pip install -r requirements.txt"
   exit 1
+end
+
+def run_gen_all!(project_path)
+  shell_script = File.join(project_path, "scripts", "gen.all.sh")
+  powershell_script = File.join(project_path, "scripts", "gen.all.ps1")
+
+  if File.file?(shell_script)
+    run!(BASH, "scripts/gen.all.sh", chdir: project_path)
+  elsif File.file?(powershell_script)
+    run!(
+      POWERSHELL,
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "scripts/gen.all.ps1",
+      chdir: project_path
+    )
+  else
+    abort "Generated CNC build script not found: #{shell_script} or #{powershell_script}"
+  end
 end
 
 def run!(*command, chdir: nil)
@@ -138,20 +166,7 @@ end
 flatcam_project = File.join(project_path, "Project_#{project_slug(zip_path)}_start.FlatPrj")
 run!(PYTHON, "-m", "pcb_cam", "flatprj", project_path, "--output", flatcam_project)
 
-gen_all = File.join(project_path, "scripts", "gen.all.ps1")
-abort "Generated CNC build script not found: #{gen_all}" unless File.file?(gen_all)
-
-run!(
-  POWERSHELL,
-  "-NoLogo",
-  "-NoProfile",
-  "-NonInteractive",
-  "-ExecutionPolicy",
-  "Bypass",
-  "-File",
-  "scripts/gen.all.ps1",
-  chdir: project_path
-)
+run_gen_all!(project_path)
 
 if options[:carvera_upload]
   upload_command = [
