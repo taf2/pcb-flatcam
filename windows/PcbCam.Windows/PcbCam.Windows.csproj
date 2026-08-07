@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net6.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
@@ -10,4 +10,7 @@
     <RootNamespace>PcbCam.Windows</RootNamespace>
     <ApplicationIcon Condition="Exists('Assets\pcb-cam.ico')">Assets\pcb-cam.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PcbCam.Core\PcbCam.Core.csproj" />
+  </ItemGroup>
 </Project>

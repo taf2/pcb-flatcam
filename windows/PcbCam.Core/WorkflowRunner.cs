@@ -2,37 +2,46 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
-namespace PcbCam.Windows;
+namespace PcbCam.Core;
 
-internal sealed record WorkflowProgress(int Percent, string Stage, string? Line = null);
-internal sealed record CarveraTransferOptions(string Host, string Folder);
+public sealed record WorkflowProgress(int Percent, string Stage, string? Line = null);
+public sealed record CarveraTransferOptions(string Host, string Folder);
 
-internal sealed class WorkflowRunner
+public sealed class WorkflowRunner
 {
     private readonly string _root;
 
     public WorkflowRunner(string root) => _root = root;
+
+    private static string RubyExecutableName => OperatingSystem.IsWindows() ? "ruby.exe" : "ruby";
+
+    private static string VenvPythonPath(string root) => Path.Combine(
+        root, ".venv",
+        OperatingSystem.IsWindows() ? "Scripts" : "bin",
+        OperatingSystem.IsWindows() ? "python.exe" : "python");
 
     public static IReadOnlyList<string> Validate(string root)
     {
         var failures = new List<string>();
         if (!File.Exists(Path.Combine(root, "scripts", "new-project.rb")))
             failures.Add("PCB CAM workflow script is missing.");
-        var python = Environment.GetEnvironmentVariable("PCB_CAM_PYTHON") ?? Path.Combine(root, ".venv", "Scripts", "python.exe");
+        var python = Environment.GetEnvironmentVariable("PCB_CAM_PYTHON") ?? VenvPythonPath(root);
         if (!File.Exists(python))
-            failures.Add("Python environment is missing (.venv\\Scripts\\python.exe).");
+            failures.Add($"Python environment is missing ({Path.GetRelativePath(root, python)}).");
         var configuredPowerShell = Environment.GetEnvironmentVariable("PCB_CAM_POWERSHELL");
         if (configuredPowerShell is not null && !File.Exists(configuredPowerShell))
             failures.Add("PCB_CAM_POWERSHELL does not point to a PowerShell executable.");
-        if (FindOnPath("ruby.exe") is null)
-            failures.Add("Windows Ruby is not available on PATH.");
+        if (FindOnPath(RubyExecutableName) is null)
+            failures.Add($"Ruby is not available on PATH ({RubyExecutableName}).");
         var bundledStarter = Path.Combine(root, "tools", "project_starter", "bin", "project-starter");
         if (!File.Exists(bundledStarter))
-            failures.Add("Bundled PCB project starter is missing from tools\\project_starter.");
+            failures.Add("Bundled PCB project starter is missing from tools/project_starter.");
         var configuredStarter = Environment.GetEnvironmentVariable("PCB_CAM_LEGACY_NEW_PROJECT");
         if (configuredStarter is not null && !File.Exists(configuredStarter))
             failures.Add("PCB_CAM_LEGACY_NEW_PROJECT does not point to a project-starter script.");
-        if (!File.Exists(@"C:\cygwin64\home\taf2\flatcam\camlib.py") && !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "flatcam", "camlib.py")))
+        var homeFlatcam = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "flatcam", "camlib.py");
+        var cygwinFlatcam = @"C:\cygwin64\home\taf2\flatcam\camlib.py";
+        if (!File.Exists(homeFlatcam) && !(OperatingSystem.IsWindows() && File.Exists(cygwinFlatcam)))
             failures.Add("FlatCAM Beta source is missing from its expected checkout location.");
         return failures;
     }
@@ -44,7 +53,7 @@ internal sealed class WorkflowRunner
         IProgress<WorkflowProgress> progress,
         CancellationToken cancellationToken)
     {
-        var ruby = FindOnPath("ruby.exe") ?? throw new InvalidOperationException("Ruby was not found on PATH.");
+        var ruby = FindOnPath(RubyExecutableName) ?? throw new InvalidOperationException("Ruby was not found on PATH.");
         var script = Path.Combine(_root, "scripts", "new-project.rb");
         var start = new ProcessStartInfo
         {
@@ -119,7 +128,7 @@ internal sealed class WorkflowRunner
             var s when s.StartsWith("isolation:") || s.StartsWith("paint:") => new WorkflowProgress(58, "Creating machining geometry…", line),
             var s when s.StartsWith("cutout:") => new WorkflowProgress(68, "Creating board cutout…", line),
             var s when s.StartsWith("wrote:") => new WorkflowProgress(78, "FlatCAM project created…", line),
-            var s when s.Contains("scripts/gen.all.ps1") => new WorkflowProgress(84, "Generating Carvera NC files…", line),
+            var s when s.Contains("gen.all.ps1") || s.Contains("gen.all.sh") => new WorkflowProgress(84, "Generating Carvera NC files…", line),
             var s when s.StartsWith("flatcam project:") => new WorkflowProgress(96, "Finalizing output…", line),
             _ => new WorkflowProgress(-1, string.Empty, line),
         };
@@ -141,7 +150,7 @@ internal sealed class WorkflowRunner
     }
 }
 
-internal sealed class WorkflowException : Exception
+public sealed class WorkflowException : Exception
 {
     public int ExitCode { get; }
     public string Log { get; }

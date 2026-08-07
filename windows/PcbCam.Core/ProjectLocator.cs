@@ -1,8 +1,8 @@
 using System.IO;
 
-namespace PcbCam.Windows;
+namespace PcbCam.Core;
 
-internal static class ProjectLocator
+public static class ProjectLocator
 {
     public static string? FindRoot()
     {

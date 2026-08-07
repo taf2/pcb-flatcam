@@ -1,0 +1,323 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using PcbCam.Core;
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace PcbCam.Avalonia;
+
+public partial class MainWindow : Window
+{
+    private int _page = 1;
+    private string? _zipPath;
+    private string? _projectPath;
+    private readonly string? _root;
+    private CancellationTokenSource? _buildCancellation;
+    private bool _initialized;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _root = ProjectLocator.FindRoot();
+
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, Window_DragOver);
+        AddHandler(DragDrop.DropEvent, Window_Drop);
+
+        _initialized = true;
+    }
+
+    private async void BrowseZip_Click(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is null) return;
+
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Choose EasyEDA Gerber export",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { new FilePickerFileType("Gerber ZIP") { Patterns = new[] { "*.zip" } } },
+        });
+
+        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        if (path is not null) SelectZip(path);
+    }
+
+    private void Window_DragOver(object? sender, DragEventArgs e)
+    {
+        if (_buildCancellation is not null)
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+        e.DragEffects = GetDroppedZip(e.DataTransfer) is null ? DragDropEffects.None : DragDropEffects.Copy;
+    }
+
+    private void Window_Drop(object? sender, DragEventArgs e)
+    {
+        if (_buildCancellation is not null) return;
+        var path = GetDroppedZip(e.DataTransfer);
+        if (path is not null)
+        {
+            SelectZip(path);
+            if (_page != 1) ShowPage(1);
+        }
+    }
+
+    private static string? GetDroppedZip(IDataTransfer data)
+    {
+        var files = data.TryGetFiles();
+        if (files is null) return null;
+        foreach (var item in files)
+        {
+            var path = item.TryGetLocalPath();
+            if (path is not null && File.Exists(path) && Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                return path;
+        }
+        return null;
+    }
+
+    private void SelectZip(string path)
+    {
+        _zipPath = Path.GetFullPath(path);
+        SelectedZipText.Text = _zipPath;
+        SelectedZipText.Foreground = Brush("#172033");
+        GerberError.Text = string.Empty;
+        ProjectNameBox.Text = ProjectSlug(path);
+        CarveraFolderBox.Text = "PCB-CAM/" + ProjectSlug(path);
+        if (string.IsNullOrWhiteSpace(OutputFolderBox.Text))
+            OutputFolderBox.Text = DefaultOutputFolder();
+    }
+
+    private static string DefaultOutputFolder()
+    {
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (!string.IsNullOrWhiteSpace(desktop) && Directory.Exists(desktop)) return desktop;
+        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    }
+
+    private static string ProjectSlug(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        name = Regex.Replace(name, "^Gerber_", string.Empty, RegexOptions.IgnoreCase);
+        name = Regex.Replace(name, "_PCB_.*$", string.Empty, RegexOptions.IgnoreCase);
+        name = Regex.Replace(name, "_20[0-9]{2}-[0-9]{2}-[0-9]{2}$", string.Empty);
+        name = Regex.Replace(name, "[^A-Za-z0-9_-]+", "_").Trim('_');
+        return string.IsNullOrWhiteSpace(name) ? "pcb-project" : name;
+    }
+
+    private async void BrowseOutput_Click(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is null) return;
+
+        var start = Directory.Exists(OutputFolderBox.Text) ? OutputFolderBox.Text : DefaultOutputFolder();
+        var startFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(start);
+
+        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Choose the folder that will contain your PCB project",
+            AllowMultiple = false,
+            SuggestedStartLocation = startFolder,
+        });
+
+        var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+        if (path is not null) OutputFolderBox.Text = path;
+    }
+
+    private async void Next_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_page == 1)
+        {
+            if (_zipPath is null)
+            {
+                GerberError.Text = "Choose or drop an EasyEDA Gerber ZIP to continue.";
+                return;
+            }
+            ShowPage(2);
+            return;
+        }
+
+        if (_page == 2)
+        {
+            if (!ValidateProject()) return;
+            ShowPage(3);
+            await StartBuildAsync();
+            return;
+        }
+
+        ResetWizard();
+    }
+
+    private bool ValidateProject()
+    {
+        ProjectError.Text = string.Empty;
+        if (string.IsNullOrWhiteSpace(OutputFolderBox.Text) || !Directory.Exists(OutputFolderBox.Text))
+        {
+            ProjectError.Text = "Choose an existing output folder.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(ProjectNameBox.Text) || ProjectNameBox.Text.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            ProjectError.Text = "Enter a valid project folder name.";
+            return false;
+        }
+
+        _projectPath = Path.GetFullPath(Path.Combine(OutputFolderBox.Text, ProjectNameBox.Text.Trim()));
+        if (Directory.Exists(_projectPath) && RefreshExistingBox.IsChecked != true)
+        {
+            ProjectError.Text = "That project folder already exists. Enable refresh or choose another name.";
+            return false;
+        }
+        if (UploadToCarveraBox.IsChecked == true)
+        {
+            if (string.IsNullOrWhiteSpace(CarveraHostBox.Text))
+            {
+                ProjectError.Text = "Enter the Carvera IP address.";
+                return false;
+            }
+            if (!Regex.IsMatch(CarveraFolderBox.Text!.Trim(), "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$"))
+            {
+                ProjectError.Text = "Carvera work folder may contain letters, numbers, dots, underscores, hyphens, and / only.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private async Task StartBuildAsync()
+    {
+        if (_root is null)
+        {
+            FinishWithError("The pcb-cam repository could not be found. Keep the app inside the repository, or set PCB_CAM_ROOT.");
+            return;
+        }
+        var failures = WorkflowRunner.Validate(_root);
+        if (failures.Count > 0)
+        {
+            FinishWithError(string.Join(Environment.NewLine, failures));
+            return;
+        }
+
+        _buildCancellation = new CancellationTokenSource();
+        CancelButton.IsVisible = true;
+        var progress = new Progress<WorkflowProgress>(update =>
+        {
+            if (update.Percent >= 0)
+            {
+                BuildProgress.Value = Math.Max(BuildProgress.Value, update.Percent);
+                BuildStage.Text = update.Stage;
+            }
+            if (update.Line is not null)
+            {
+                LogBox.Text = (LogBox.Text ?? string.Empty) + update.Line + Environment.NewLine;
+                LogBox.CaretIndex = LogBox.Text.Length;
+            }
+        });
+
+        try
+        {
+            var carveraTransfer = UploadToCarveraBox.IsChecked == true
+                ? new CarveraTransferOptions(CarveraHostBox.Text!.Trim(), CarveraFolderBox.Text!.Trim())
+                : null;
+            await new WorkflowRunner(_root).RunAsync(_zipPath!, _projectPath!, carveraTransfer, progress, _buildCancellation.Token);
+            BuildTitle.Text = "Your PCB project is ready";
+            BuildStage.Text = carveraTransfer is null
+                ? "FlatCAM project and Carvera machine files were created successfully."
+                : "FlatCAM project, machine files, and Carvera work folder were created successfully.";
+            BuildProgress.Value = 100;
+            NextButton.Content = "Build another";
+            NextButton.IsVisible = true;
+            OpenFolderButton.IsVisible = true;
+        }
+        catch (OperationCanceledException)
+        {
+            FinishWithError("Build cancelled. The partially created project folder was left in place for inspection.");
+        }
+        catch (WorkflowException ex)
+        {
+            FinishWithError(ex.Message + Environment.NewLine + "See the build log for details.");
+        }
+        catch (Exception ex)
+        {
+            FinishWithError(ex.Message);
+        }
+        finally
+        {
+            CancelButton.IsVisible = false;
+            _buildCancellation?.Dispose();
+            _buildCancellation = null;
+        }
+    }
+
+    private void FinishWithError(string message)
+    {
+        BuildTitle.Text = "The build could not finish";
+        BuildStage.Text = message;
+        BuildStage.Foreground = Brush("#B42318");
+        NextButton.Content = "Start over";
+        NextButton.IsVisible = true;
+        if (_projectPath is not null && Directory.Exists(_projectPath)) OpenFolderButton.IsVisible = true;
+    }
+
+    private void Back_Click(object? sender, RoutedEventArgs e) => ShowPage(Math.Max(1, _page - 1));
+
+    private void Cancel_Click(object? sender, RoutedEventArgs e) => _buildCancellation?.Cancel();
+
+    private void OpenFolder_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_projectPath is not null && Directory.Exists(_projectPath))
+            DesktopShell.OpenFolder(_projectPath);
+    }
+
+    private void ProjectField_Changed(object? sender, TextChangedEventArgs e)
+    {
+        if (!_initialized) return;
+        try { ProjectPathPreview.Text = "Project: " + Path.Combine(OutputFolderBox.Text ?? string.Empty, ProjectNameBox.Text ?? string.Empty); }
+        catch { ProjectPathPreview.Text = string.Empty; }
+        ProjectError.Text = string.Empty;
+    }
+
+    private void UploadToCarvera_Changed(object? sender, RoutedEventArgs e)
+    {
+        CarveraOptionsPanel.IsVisible = UploadToCarveraBox.IsChecked == true;
+    }
+
+    private void ShowPage(int page)
+    {
+        _page = page;
+        GerberPage.IsVisible = page == 1;
+        ProjectPage.IsVisible = page == 2;
+        BuildPage.IsVisible = page == 3;
+        BackButton.IsVisible = page == 2;
+        NextButton.Content = page == 2 ? "Build project" : "Next";
+        NextButton.IsVisible = page != 3;
+        StepOneBadge.Background = BadgeBrush(page >= 1);
+        StepTwoBadge.Background = BadgeBrush(page >= 2);
+        StepThreeBadge.Background = BadgeBrush(page >= 3);
+    }
+
+    private static IBrush Brush(string hex) => new SolidColorBrush(Color.Parse(hex));
+
+    private static IBrush BadgeBrush(bool active) => Brush(active ? "#087F5B" : "#344057");
+
+    private void ResetWizard()
+    {
+        BuildTitle.Text = "Building your PCB project";
+        BuildStage.Text = "Checking the toolchain…";
+        BuildStage.Foreground = Brush("#657084");
+        BuildProgress.Value = 0;
+        LogBox.Text = string.Empty;
+        OpenFolderButton.IsVisible = false;
+        ShowPage(1);
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        _buildCancellation?.Cancel();
+        base.OnClosing(e);
+    }
+}

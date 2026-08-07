@@ -1,6 +1,6 @@
 using Microsoft.Win32;
+using PcbCam.Core;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -236,7 +236,7 @@ public partial class MainWindow : Window
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         if (_projectPath is not null && Directory.Exists(_projectPath))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_projectPath!}\"") { UseShellExecute = true });
+            DesktopShell.OpenFolder(_projectPath);
     }
 
     private void ProjectField_Changed(object sender, TextChangedEventArgs e)

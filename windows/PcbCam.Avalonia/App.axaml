@@ -1,0 +1,38 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PcbCam.Avalonia.App"
+             RequestedThemeVariant="Light">
+
+    <Application.Resources>
+        <SolidColorBrush x:Key="Ink" Color="#172033" />
+        <SolidColorBrush x:Key="Muted" Color="#657084" />
+        <SolidColorBrush x:Key="Accent" Color="#087F5B" />
+        <SolidColorBrush x:Key="AccentHover" Color="#066B4D" />
+        <SolidColorBrush x:Key="Danger" Color="#B42318" />
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+
+        <Style Selector="Button">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Padding" Value="18,10" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{StaticResource Accent}" />
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AccentHover}" />
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Padding" Value="10,9" />
+            <Setter Property="BorderBrush" Value="#CCD2DC" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+    </Application.Styles>
+</Application>
