@@ -97,7 +97,16 @@ end
 
 def refresh_existing_project(project_path, zip_path)
   prepare = File.join(project_path, "prepare.rb")
-  abort "Existing project is missing prepare.rb: #{project_path}" unless File.file?(prepare)
+  unless File.file?(prepare)
+    empty = Dir.children(project_path).empty?
+    lines = [
+      "#{project_path} already exists, but #{empty ? "it is empty" : "it has no prepare.rb"}, " \
+        "so it is not a pcb-cam project this tool can refresh.",
+    ]
+    lines << "This is usually left over from an earlier run that did not finish scaffolding." if empty
+    lines << "Delete this folder and try again, or pick a different project name / output folder."
+    abort lines.join("\n")
+  end
 
   target_zip = File.join(project_path, File.basename(zip_path))
   FileUtils.cp(zip_path, target_zip) unless File.expand_path(zip_path) == File.expand_path(target_zip)
