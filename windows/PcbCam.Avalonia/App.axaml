@@ -28,6 +28,16 @@
         <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource AccentHover}" />
         </Style>
+        <Style Selector="Button.viewer">
+            <Setter Property="Background" Value="#26334A" />
+            <Setter Property="Foreground" Value="#D4DCE8" />
+            <Setter Property="Padding" Value="13,5" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.viewer:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#35455F" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
         <Style Selector="TextBox">
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Padding" Value="10,9" />

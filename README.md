@@ -10,6 +10,35 @@ progress, cancellation, and a shortcut to the finished output. It runs this
 same proven Ruby/Python pipeline invisibly, so its FlatCAM and Carvera
 outputs match the command-line workflow.
 
+### 3D Gerber preview
+
+Selecting or dropping a Gerber ZIP shows an interactive 3D preview of the board
+before anything is built. The app parses the Gerber and Excellon files itself,
+so the preview appears immediately and does not need Ruby, the Python venv, or
+the FlatCAM checkout.
+
+The view renders the real stack: FR4 substrate extruded to 1.6 mm with a lit
+edge, copper, solder mask drawn as the sheet its openings are cut from,
+silkscreen, paste, and plated drill barrels you can see through. Drag to orbit,
+scroll to zoom, right-drag to pan, double-click to reset. **Top** and **Bottom**
+jump to a straight-on view of either side.
+
+The **Layers** panel lists every layer found in the export with its shape and
+trace counts, and each one can be toggled. Documentation layers (paste, board
+outline, mechanical, drill drawing, document) are parsed and listed but start
+hidden. The **Explode** slider fans the stack apart so each layer can be
+inspected on its own, with labels naming them.
+
+Passing a ZIP path on the command line opens the app straight into its preview:
+
+```powershell
+PcbCam.exe C:\Users\you\Downloads\Gerber_switch-board.zip
+```
+
+The preview is read-only. It is there to confirm the export is the board you
+expect — right outline, right drill pattern, right side up — before committing
+to a build.
+
 Build it from PowerShell with the .NET 6 SDK:
 
 ```powershell

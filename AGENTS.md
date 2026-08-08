@@ -75,6 +75,18 @@ Equivalent direct Python entry point:
 - `requirements.txt` mirrors the dependencies needed for importing FlatCAM Beta
   code headlessly.
 - `README.md` has the user-facing quick start.
+- `windows/PcbCam.Core/Pcb/` holds a self-contained Gerber (RS-274X) and
+  Excellon reader used by the desktop app's 3D preview. It has no dependency on
+  FlatCAM, Python, or Ruby, so the preview works the moment a ZIP is chosen.
+- `windows/PcbCam.Avalonia/Preview/` turns that parsed board into the 3D view.
+  The camera is orthographic on purpose: an orthographic projection maps each
+  horizontal layer through a plain affine transform, so layers draw as ordinary
+  vector geometry under a pushed matrix with no GPU pipeline, and painter's
+  ordering by height is exact.
+
+The preview is a viewer only. It must not become a second source of truth for
+manufacturing geometry: FlatCAM's parsers remain authoritative for anything that
+reaches an NC file. If the two ever disagree, treat the preview as wrong.
 
 ## FlatCAM Details
 

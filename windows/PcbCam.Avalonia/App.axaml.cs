@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using System.IO;
 
 namespace PcbCam.Avalonia;
 
@@ -15,7 +16,10 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            // A ZIP passed on the command line (or dropped on the executable) opens straight into the preview.
+            var zip = desktop.Args?.FirstOrDefault(argument =>
+                argument.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && File.Exists(argument));
+            desktop.MainWindow = new MainWindow(zip);
         }
 
         base.OnFrameworkInitializationCompleted();

@@ -1,9 +1,14 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using PcbCam.Avalonia.Preview;
 using PcbCam.Core;
+using PcbCam.Core.Pcb;
 using System.IO;
 using System.Text.RegularExpressions;
 
@@ -16,9 +21,14 @@ public partial class MainWindow : Window
     private string? _projectPath;
     private readonly string? _root;
     private CancellationTokenSource? _buildCancellation;
+    private CancellationTokenSource? _previewCancellation;
     private bool _initialized;
 
-    public MainWindow()
+    public MainWindow() : this(null)
+    {
+    }
+
+    public MainWindow(string? initialZipPath)
     {
         InitializeComponent();
         _root = ProjectLocator.FindRoot();
@@ -28,6 +38,7 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, Window_Drop);
 
         _initialized = true;
+        if (initialZipPath is not null && File.Exists(initialZipPath)) SelectZip(initialZipPath);
     }
 
     private async void BrowseZip_Click(object? sender, RoutedEventArgs e)
@@ -83,13 +94,123 @@ public partial class MainWindow : Window
     private void SelectZip(string path)
     {
         _zipPath = Path.GetFullPath(path);
-        SelectedZipText.Text = _zipPath;
-        SelectedZipText.Foreground = Brush("#172033");
+        GerberTitle.Text = "Review your Gerber export";
+        GerberSubtitle.Text = _zipPath;
         GerberError.Text = string.Empty;
         ProjectNameBox.Text = ProjectSlug(path);
         CarveraFolderBox.Text = "PCB-CAM/" + ProjectSlug(path);
         if (string.IsNullOrWhiteSpace(OutputFolderBox.Text))
             OutputFolderBox.Text = DefaultOutputFolder();
+        _ = LoadPreviewAsync(_zipPath);
+    }
+
+    private async Task LoadPreviewAsync(string zipPath)
+    {
+        _previewCancellation?.Cancel();
+        _previewCancellation?.Dispose();
+        var cancellation = new CancellationTokenSource();
+        _previewCancellation = cancellation;
+
+        DropPanel.IsVisible = false;
+        PreviewPanel.IsVisible = true;
+        ChangeZipButton.IsVisible = true;
+        PreviewBusy.IsVisible = true;
+        PreviewBusyText.Text = "Reading Gerber layers…";
+        PreviewSummary.Text = string.Empty;
+        LayerList.Children.Clear();
+        Preview3D.Scene = null;
+        ExplodeSlider.Value = 0;
+
+        try
+        {
+            // Parsing is pure computation, so it runs off the UI thread; the Avalonia geometry that
+            // the scene builds from it has to be created back on this thread.
+            var board = await Task.Run(() => BoardPreview.LoadFromZip(zipPath, cancellation.Token), cancellation.Token);
+            if (cancellation.IsCancellationRequested || !ReferenceEquals(_previewCancellation, cancellation)) return;
+
+            var scene = BoardScene.Create(board);
+            Preview3D.Scene = scene;
+            BuildLayerList(scene);
+            PreviewSummary.Text = SummarizeBoard(board);
+            PreviewBusy.IsVisible = false;
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer ZIP took over.
+        }
+        catch (Exception ex)
+        {
+            if (!ReferenceEquals(_previewCancellation, cancellation)) return;
+            PreviewBusy.IsVisible = true;
+            PreviewBusyText.Text = "This export could not be previewed: " + ex.Message;
+        }
+    }
+
+    private void BuildLayerList(BoardScene scene)
+    {
+        LayerList.Children.Clear();
+        foreach (var layer in scene.Layers)
+        {
+            var swatch = new Border
+            {
+                Width = 11,
+                Height = 11,
+                CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(layer.Color),
+                BorderBrush = Brush("#00000022"),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = layer.Name, FontSize = 12, Foreground = Brush("#172033") });
+            text.Children.Add(new TextBlock { Text = layer.Detail, FontSize = 10.5, Foreground = Brush("#8792A4") });
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(swatch);
+            row.Children.Add(text);
+
+            var toggle = new CheckBox
+            {
+                Content = row,
+                IsChecked = layer.IsVisible,
+                Padding = new Thickness(6, 0, 0, 0),
+                MinHeight = 0,
+                Tag = layer,
+            };
+            toggle.IsCheckedChanged += LayerToggle_Changed;
+            LayerList.Children.Add(toggle);
+        }
+    }
+
+    private void LayerToggle_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: SceneLayer layer } toggle) return;
+        layer.IsVisible = toggle.IsChecked == true;
+        Preview3D.RefreshLayers();
+    }
+
+    private static string SummarizeBoard(BoardPreview board)
+    {
+        var parts = new List<string>
+        {
+            $"{board.Gerbers.Count} Gerber layers",
+            $"{board.HoleCount} drilled holes",
+        };
+        if (!board.Bounds.IsEmpty) parts.Add($"{board.Bounds.Width:0.0} × {board.Bounds.Height:0.0} mm");
+        if (board.Warnings.Count > 0) parts.Add($"{board.Warnings.Count} parser notes");
+        return string.Join(" · ", parts);
+    }
+
+    private void ViewTop_Click(object? sender, RoutedEventArgs e) => Preview3D.ViewFromTop();
+
+    private void ViewBottom_Click(object? sender, RoutedEventArgs e) => Preview3D.ViewFromBottom();
+
+    private void ViewReset_Click(object? sender, RoutedEventArgs e) => Preview3D.ResetView();
+
+    private void Explode_Changed(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == RangeBase.ValueProperty) Preview3D.Explode = ExplodeSlider.Value;
     }
 
     private static string DefaultOutputFolder()
@@ -318,6 +439,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         _buildCancellation?.Cancel();
+        _previewCancellation?.Cancel();
         base.OnClosing(e);
     }
 }
