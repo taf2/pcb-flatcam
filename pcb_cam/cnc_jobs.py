@@ -7,6 +7,8 @@ from pathlib import Path
 
 from shapely.geometry import LineString, LinearRing, Polygon
 
+from .alignment import AlignmentError, drill_xy, validate_alignment
+
 
 @dataclass(frozen=True)
 class GeometryStep:
@@ -171,7 +173,8 @@ def _drill_gcode(points: list, data: dict) -> tuple[str, list[dict]]:
     previous = (0.0, 0.0)
     for point in points:
         current = (point.x, point.y)
-        lines.extend((f"G00 Z{travelz:.4f}", f"G00 X{point.x:.4f} Y{point.y:.4f}"))
+        x, y = drill_xy(point)
+        lines.extend((f"G00 Z{travelz:.4f}", f"G00 X{x} Y{y}"))
         for depth in depths:
             lines.extend(
                 (
@@ -346,10 +349,16 @@ def drill_cnc_job(
     filename: str,
     defaults: dict,
     cutz: float | None = None,
+    *,
+    material: Polygon | None = None,
 ) -> tuple[dict, str]:
+    if step_number == ALIGNMENT_STEP and (source.get("units") != "MM" or len(source["tools"]) != 1):
+        raise AlignmentError("Step 4 requires one metric drill tool.")
     source_tool = next(iter(source["tools"].values()))
     diameter = float(source_tool["tooldia"])
     points = _drill_points(source)
+    if step_number == ALIGNMENT_STEP:
+        validate_alignment(points, diameter, material)
     data = deepcopy(source_tool.get("data") or source["options"])
     data.update(
         {
@@ -893,7 +902,9 @@ def write_gen_all_scripts(
     return shell_path, powershell_path
 
 
-def generate_cnc_jobs(objects: list[dict], project_dir: Path, defaults: dict) -> list[dict]:
+def generate_cnc_jobs(
+    objects: list[dict], project_dir: Path, defaults: dict, alignment_step: tuple[dict, str]
+) -> list[dict]:
     """Generate CNCJob objects, raw NC files, and Windows/Unix finalizers."""
     by_name = {obj.get("options", {}).get("name"): obj for obj in objects}
     output_dir = project_dir / "flatcam"
@@ -913,12 +924,8 @@ def generate_cnc_jobs(objects: list[dict], project_dir: Path, defaults: dict) ->
         jobs.append(job)
         print(f"cnc: step{step.number} {step.filename} source={step.source_name}")
 
-    alignment = by_name.get("Alignment Drills")
-    if alignment is None:
-        raise RuntimeError("Missing Alignment Drills for CNC step 4")
-    alignment_job, alignment_nc = drill_cnc_job(
-        alignment, ALIGNMENT_STEP, ALIGNMENT_FILENAME, defaults, cutz=ALIGNMENT_CUT_Z
-    )
+    # Reuse the exact step validated before any output files were touched.
+    alignment_job, alignment_nc = alignment_step
     (output_dir / ALIGNMENT_FILENAME).write_text(alignment_nc, encoding="ascii", newline="\n")
     jobs.append(alignment_job)
     print(f"cnc: step{ALIGNMENT_STEP} {ALIGNMENT_FILENAME} source=Alignment Drills")

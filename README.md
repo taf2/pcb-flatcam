@@ -155,8 +155,27 @@ The same recipes are applied to the bottom-side Gerbers:
 The 2-Sided Tool preparation is represented by an `Alignment Drills` Excellon
 object. It uses `Gerber_BoardOutlineLayer.GKO` as the bounding-box reference, a
 2 mm drill, physical axis X, and four symmetric holes placed 5 mm outside the
-outline corners. Two points are calculated below the board; the other two are
-their mirrors across the outline's horizontal centerline.
+outline corners. Two points are calculated below the board and the other two
+are their mirrors across the outline's horizontal centerline.
+
+The build checks the **gap from each hole's edge to the nearest material
+edge**. For the 2 mm drill it subtracts a 1 mm radius from the center's
+distance to the stock outline. The 5 mm offset from the PCB corners above
+controls placement and is separate from this check.
+
+| Material edge clearance | Build result |
+| --- | --- |
+| Any part outside the stock, or less than 2 mm inside | Stop before writing new CNC files |
+| At least 2 mm and less than 5 mm | Continue with a clamp warning |
+| 5 mm or more | Continue without a clamp warning |
+
+The build log lists the stock bounds, step 4 coordinates and minimum gap for
+each hole. PCB CAM checks both the mirrored Excellon positions and the
+four-decimal coordinates used for drilling. It never adjusts the holes.
+The material edge comes from the centerline of the single
+`gerber/ready/Copper_Stock_*.GKO` outline. The build stops if it cannot
+establish that closed boundary in the same absolute millimetre coordinates
+as the prepared board. Check the stock and board placement before retrying.
 
 A cyan, non-machining horizontal geometry named `PCB Flip Axis X (Alignment)`
 runs through the center of the alignment-hole pattern. It shows the physical

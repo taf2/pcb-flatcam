@@ -327,7 +327,8 @@ public partial class MainWindow : Window
         CancelButton.IsVisible = true;
         var progress = new Progress<WorkflowProgress>(update =>
         {
-            if (update.Percent >= 0)
+            // Queued progress must not overwrite the final clearance notice.
+            if (_buildCancellation is not null && update.Percent >= 0)
             {
                 BuildProgress.Value = Math.Max(BuildProgress.Value, update.Percent);
                 BuildStage.Text = update.Stage;
@@ -344,11 +345,18 @@ public partial class MainWindow : Window
             var carveraTransfer = UploadToCarveraBox.IsChecked == true
                 ? new CarveraTransferOptions(CarveraHostBox.Text!.Trim(), CarveraFolderBox.Text!.Trim())
                 : null;
-            await new WorkflowRunner(_root).RunAsync(_zipPath!, _projectPath!, carveraTransfer, progress, _buildCancellation.Token);
-            BuildTitle.Text = "Your PCB project is ready";
+            var warning = await new WorkflowRunner(_root).RunAsync(
+                _zipPath!, _projectPath!, carveraTransfer,
+                progress, _buildCancellation.Token);
+            BuildTitle.Text = warning is null ? "Your PCB project is ready" : "Check clamp clearance";
             BuildStage.Text = carveraTransfer is null
                 ? "FlatCAM project and Carvera machine files were created successfully."
                 : "FlatCAM project, machine files, and Carvera work folder were created successfully.";
+            if (warning is not null)
+            {
+                BuildStage.Text += Environment.NewLine + warning;
+                BuildStage.Foreground = Brush("#925300");
+            }
             BuildProgress.Value = 100;
             NextButton.Content = "Build another";
             NextButton.IsVisible = true;

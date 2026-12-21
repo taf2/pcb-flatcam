@@ -46,7 +46,7 @@ public sealed class WorkflowRunner
         return failures;
     }
 
-    public async Task RunAsync(
+    public async Task<string?> RunAsync(
         string zipPath,
         string projectPath,
         CarveraTransferOptions? carveraTransfer,
@@ -100,11 +100,16 @@ public sealed class WorkflowRunner
             throw;
         }
 
+        var log = output.ToString();
         if (process.ExitCode != 0)
-            throw new WorkflowException(process.ExitCode, output.ToString());
+            throw new WorkflowException(process.ExitCode, log);
 
         progress.Report(new(100, "Machine files are ready."));
+        return FindNotice(log, "Alignment warning:");
     }
+
+    internal static string? FindNotice(string log, string prefix) =>
+        log.Split('\n').FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal))?.TrimEnd();
 
     private static void HandleLine(
         string? line,
@@ -156,7 +161,7 @@ public sealed class WorkflowException : Exception
     public string Log { get; }
 
     public WorkflowException(int exitCode, string log)
-        : base($"PCB CAM stopped with exit code {exitCode}.")
+        : base(WorkflowRunner.FindNotice(log, "Alignment error:") ?? $"PCB CAM stopped with exit code {exitCode}.")
     {
         ExitCode = exitCode;
         Log = log;
