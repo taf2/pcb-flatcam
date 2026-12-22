@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -545,6 +546,12 @@ def _write_tool_aware_combiner(project_dir: Path) -> Path:
     return script_path
 
 
+def _selected_cutout_tool() -> str:
+    tool = os.environ.get("CUTOUT_TOOL", "").strip().upper()
+    if tool and not re.fullmatch(r"T[1-9][0-9]*", tool): raise ValueError("CUTOUT_TOOL must be a slot like T1")
+    return tool
+
+
 def _matching_cutout_drill(drill_jobs: list[dict], cutout_diameter: float) -> dict | None:
     return next(
         (
@@ -567,6 +574,7 @@ def _shell_workflow_lines(
         if matching_cutout_drill is not None
         else "UNMAPPED"
     )
+    cutout_tool_default = _selected_cutout_tool() or cutout_tool_default
 
     lines = [
         WORKFLOW_START,
@@ -723,6 +731,7 @@ def _powershell_workflow_lines(
         else '"UNMAPPED"'
     )
 
+    cutout_tool_default = f'"{selected}"' if (selected := _selected_cutout_tool()) else cutout_tool_default
     lines = [
         WORKFLOW_START,
         'Remove-Item -Force -ErrorAction SilentlyContinue cut/step3-top-pads.nc, cut/step4-top-align.nc, cut/step7-bot-pads.nc',
@@ -918,6 +927,11 @@ def generate_cnc_jobs(
     for step in GEOMETRY_STEPS:
         source = by_name.get(step.source_name)
         if source is None:
+            if step.source_name == "Gerber_BottomSilkscreenLayer.GBO_mt_paint":
+                (output_dir / step.filename).unlink(missing_ok=True)
+                (project_dir / "cut" / step.filename).unlink(missing_ok=True)
+                print(f"Skipping optional CNC step {step.number}: {step.source_name}")
+                continue
             raise RuntimeError(f"Missing geometry for CNC step {step.number}: {step.source_name}")
         job, nc = geometry_cnc_job(source, step, defaults)
         (output_dir / step.filename).write_text(nc, encoding="ascii", newline="\n")

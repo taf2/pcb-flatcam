@@ -47,7 +47,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <Grid x:Name="ProjectPage" Visibility="Collapsed">
+                    <ScrollViewer x:Name="ProjectPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"><Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                         <StackPanel>
                             <TextBlock Text="Where should this project go?" FontSize="24" Foreground="{StaticResource Ink}" FontWeight="SemiBold" />
@@ -67,6 +67,7 @@
                             <CheckBox x:Name="RefreshExistingBox" IsChecked="True" Margin="0,18,0,0" Foreground="{StaticResource Ink}">
                                 <TextBlock Text="Refresh the project if this folder already exists" />
                             </CheckBox>
+                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><TextBlock Text="Cutout cutter slot (match project diameter)" VerticalAlignment="Center" Foreground="{StaticResource Ink}" /><TextBox x:Name="CutoutToolBox" Width="75" Margin="12,0,0,0" /></StackPanel>
                             <TextBlock x:Name="ProjectPathPreview" Foreground="{StaticResource Accent}" Margin="0,18,0,0" TextWrapping="Wrap" />
                             <TextBlock x:Name="ProjectError" Foreground="#B42318" Margin="0,10,0,0" TextWrapping="Wrap" />
                         </StackPanel>
@@ -87,7 +88,7 @@
                             </Grid>
                             <TextBlock Text="Creates the folder below /sd, then copies every finished cut .nc file. It never starts a machine job." Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap" />
                         </StackPanel>
-                    </Grid>
+                    </Grid></ScrollViewer>
 
                     <Grid x:Name="BuildPage" Visibility="Collapsed">
                         <StackPanel>

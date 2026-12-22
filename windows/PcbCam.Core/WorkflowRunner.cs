@@ -50,6 +50,7 @@ public sealed class WorkflowRunner
         string zipPath,
         string projectPath,
         CarveraTransferOptions? carveraTransfer,
+        string cutoutTool,
         IProgress<WorkflowProgress> progress,
         CancellationToken cancellationToken)
     {
@@ -76,6 +77,7 @@ public sealed class WorkflowRunner
         start.ArgumentList.Add(projectPath);
         start.ArgumentList.Add(zipPath);
         start.Environment["PYTHONUNBUFFERED"] = "1";
+        start.Environment["CUTOUT_TOOL"] = cutoutTool;
 
         using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         var output = new StringBuilder();

@@ -339,6 +339,9 @@ def build_objects(project_dir: Path, camlib, Gerber, Excellon, defaults: dict) -
         for source_name, config in paint_recipes:
             gerber = parsed_gerbers.get(source_name)
             if gerber is None:
+                if source_name == BOTTOM_SILKSCREEN_FILE:
+                    print(f"Skipping optional bottom silkscreen: {ready_dir / source_name}")
+                    continue
                 raise SystemExit(f"Missing layer required for paint geometry: {ready_dir / source_name}")
             print(
                 f"paint: {source_name} dia={config.tool_diameter} type={config.tool_type} "

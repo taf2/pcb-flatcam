@@ -160,6 +160,34 @@ class ProjectStarterTest < Minitest::Test
       assert File.exist?(File.join(target, "cmd", "my-service", "main.go"))
     end
   end
+  def test_prepare_drill_translates_decimal_and_fixed_point
+    Dir.mktmpdir do |dir|
+      input = File.join(dir, "input.drl")
+      output = File.join(dir, "output.drl")
+      File.write(input, "M48\n;FILE_FORMAT=3:3\nMETRIC,TZ\n%\nX129.61Y-99.11\nX129610Y-99110\nX-0.125Y0.100\n")
+      script = File.expand_path("../templates/pcb/scripts/prepare-drill.rb", __dir__)
+      assert system(RbConfig.ruby, script, input, output, "-91", "129")
+      lines = File.readlines(output, chomp: true)
+      assert_includes lines, "X38.610Y29.890"
+      assert_includes lines, "X038610Y029890"
+      assert_includes lines, "X-91.125Y129.100"
+    end
+  end
+  def test_mirror_drill_handles_decimal_and_fixed_point
+    Dir.mktmpdir do |dir|
+      outline = File.join(dir, "outline.gko")
+      input = File.join(dir, "input.drl")
+      output = File.join(dir, "output.drl")
+      File.write(outline, "%FSLAX35Y35*%\nX0000000Y0000000D02*\nX1000000Y7000000D01*\n")
+      File.write(input, "M48\n;FILE_FORMAT=3:3\nMETRIC,TZ\n%\nX38.610Y29.890\nX038610Y029890\nX1.0Y-0.125\n")
+      script = File.expand_path("../templates/pcb/scripts/mirror-drill.rb", __dir__)
+      assert system(RbConfig.ruby, script, outline, input, output)
+      lines = File.readlines(output, chomp: true)
+      assert_includes lines, "X38.610Y40.11000"
+      assert_includes lines, "X038610Y040110"
+      assert_includes lines, "X1.0Y70.12500"
+    end
+  end
 
   private
 

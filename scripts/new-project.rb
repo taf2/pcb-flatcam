@@ -61,7 +61,7 @@ def run_gen_all!(project_path)
   shell_script = File.join(project_path, "scripts", "gen.all.sh")
   powershell_script = File.join(project_path, "scripts", "gen.all.ps1")
 
-  if File.file?(shell_script)
+  if File.file?(shell_script) && (!RUBY_PLATFORM.match?(/mswin|mingw/) || !File.file?(powershell_script))
     run!(BASH, "scripts/gen.all.sh", chdir: project_path)
   elsif File.file?(powershell_script)
     run!(

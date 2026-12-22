@@ -347,6 +347,7 @@ public partial class MainWindow : Window
                 : null;
             var warning = await new WorkflowRunner(_root).RunAsync(
                 _zipPath!, _projectPath!, carveraTransfer,
+                Environment.GetEnvironmentVariable("CUTOUT_TOOL") ?? string.Empty,
                 progress, _buildCancellation.Token);
             BuildTitle.Text = warning is null ? "Your PCB project is ready" : "Check clamp clearance";
             BuildStage.Text = carveraTransfer is null

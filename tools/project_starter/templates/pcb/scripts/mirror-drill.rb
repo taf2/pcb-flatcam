@@ -17,7 +17,7 @@ min, max = PcbCommon.coordinate_range(outline_filename, axis)
 center_mm = ((min + max) / 2.0) / PcbCommon.scale(gerber_decimals)
 center = center_mm * PcbCommon.scale(drill_decimals)
 minimum_width = drill_decimals + 3
-regex = /#{axis.upcase}(-?\d+)/
+regex = /#{axis.upcase}(-?\d+(?:\.\d+)?)/
 
 puts "Drill mirror #{input_filename} -> #{output_filename} around #{axis.upcase} center #{center_mm.round(4)}mm"
 
@@ -25,9 +25,9 @@ File.open(output_filename, "w") do |output|
   File.foreach(input_filename) do |line|
     if !line.start_with?(";") && line.match?(regex)
       line = line.gsub(regex) do
-        value = Regexp.last_match(1).to_i
-        mirrored = (2.0 * center - value).round
-        "#{axis.upcase}#{PcbCommon.format_units(mirrored, minimum_width: minimum_width)}"
+        value = Regexp.last_match(1)
+        mirrored = value.include?(".") ? format("%.#{[value.split(".")[1].length, drill_decimals, gerber_decimals].max}f", 2.0 * center_mm - value.to_f) : PcbCommon.format_units((2.0 * center - value.to_i).round, minimum_width: minimum_width)
+        axis.upcase + mirrored
       end
     end
     output.print(line)

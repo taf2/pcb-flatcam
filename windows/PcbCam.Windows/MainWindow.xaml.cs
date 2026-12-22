@@ -110,8 +110,12 @@ public partial class MainWindow : Window
         if (_page == 2)
         {
             if (!ValidateProject()) return;
+            string? mappedZip;
+            try { mappedZip = GerberMappingWindow.Prepare(this, _zipPath!); } catch (Exception ex) { ProjectError.Text = "Could not read Gerber ZIP: " + ex.Message; return; }
+            if (mappedZip is null) return;
+
             ShowPage(3);
-            await StartBuildAsync();
+            try { await StartBuildAsync(mappedZip); } finally { if (mappedZip != _zipPath) { try { Directory.Delete(Path.GetDirectoryName(mappedZip)!, true); } catch { } } }
             return;
         }
 
@@ -121,6 +125,7 @@ public partial class MainWindow : Window
     private bool ValidateProject()
     {
         ProjectError.Text = string.Empty;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(CutoutToolBox.Text.Trim(), @"\AT[1-9][0-9]*\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) { ProjectError.Text = "Enter the cutout cutter slot, e.g. T1."; return false; }
         if (string.IsNullOrWhiteSpace(OutputFolderBox.Text) || !Directory.Exists(OutputFolderBox.Text))
         {
             ProjectError.Text = "Choose an existing output folder.";
@@ -154,7 +159,7 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private async Task StartBuildAsync()
+    private async Task StartBuildAsync(string zipPath)
     {
         if (_root is null)
         {
@@ -191,7 +196,8 @@ public partial class MainWindow : Window
                 ? new CarveraTransferOptions(CarveraHostBox.Text.Trim(), CarveraFolderBox.Text.Trim())
                 : null;
             var warning = await new WorkflowRunner(_root).RunAsync(
-                _zipPath!, _projectPath!, carveraTransfer,
+                zipPath!, _projectPath!, carveraTransfer,
+                CutoutToolBox.Text.Trim().ToUpperInvariant(),
                 progress, _buildCancellation.Token);
             BuildTitle.Text = warning is null ? "Your PCB project is ready" : "Check clamp clearance";
             BuildStage.Text = carveraTransfer is null
